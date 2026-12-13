@@ -11,7 +11,7 @@ with Codex. It keeps the accounts in one place, shows live usage, and moves the
 Codex app to another account when a limit hits. Long tasks can continue after
 the switch.
 
-> **Early preview (v0.1.0).** Test it with accounts you own. The installer is
+> **Early preview (v0.2.0).** Test it with accounts you own. The installer is
 > not signed, and every switch restarts the Codex app. Keep a backup of your
 > Codex login before you change accounts.
 
@@ -27,6 +27,9 @@ the switch.
   room. The first account is preferred.
 - **Return to preferred:** when the first account resets, Relay returns to it.
   If Codex is open, Relay shows a banner instead of restarting under your hands.
+- **Model picker:** each account has its own model list. Pick a model and
+  reasoning effort in Settings. **Use in Codex** writes them to
+  `~/.codex/config.toml` after a backup. New tasks can pick their own model.
 - **Long tasks:** run `codex exec` in a folder. When a limit hits, Relay
   switches the account and resumes the same thread.
 - **Local only:** tokens are sealed with Windows DPAPI. No server and no
@@ -43,7 +46,7 @@ the switch.
 
 ## Install
 
-1. Download **`Codex-Relay_0.1.0_x64-setup.exe`** from the
+1. Download **`Codex-Relay_0.2.0_x64-setup.exe`** from the
    [Releases](../../releases) page, or from the [`release/`](release/) folder
    in this repository.
 2. Run the file. It installs for your Windows user and does not need admin
@@ -54,7 +57,7 @@ Windows may show **"Windows protected your PC"** because the file is not code
 signed. Click **More info** → **Run anyway**.
 
 A portable file is also in [`release/`](release/):
-`Codex-Relay_0.1.0_x64-portable.exe`. It runs without installing.
+`Codex-Relay_0.2.0_x64-portable.exe`. It runs without installing.
 
 ## First run
 
@@ -104,6 +107,24 @@ Relay runs Codex in a private Codex home and shows the live output. When an
 account hits its limit, Relay switches to another account and resumes the same
 thread with `codex exec resume`. One task runs at a time.
 
+Pick a **model** and **reasoning effort** for a task, or leave **Auto** to use
+the saved model. Relay asks the account that runs the task for its model list
+and uses that account's default if the model is not available.
+
+## Models
+
+Open **Settings → Model**. Choose an account, then a model. Relay reads the
+list from that account, so it shows only the models the account can use. The
+reasoning effort follows the model.
+
+- **Use in Codex** (active account) sets `model` and
+  `model_reasoning_effort` in `~/.codex/config.toml`. Relay copies the old file
+  to `%APPDATA%\CodexRelay\backups` first. Restart Codex after a change.
+- For an account that is not active, Relay saves the model for tasks and for
+  when you switch to that account.
+- A task remembers the model it was started with. If a later account lacks it,
+  Relay logs this and uses that account's first model.
+
 Use **Workspace** for tasks that need shell commands. The read-only preset can
 block shell access on Windows, so the agent may not be able to read files.
 
@@ -114,6 +135,7 @@ The task uses a different account than the Codex app when one is free.
 - Tokens are encrypted with **Windows DPAPI**, tied to your Windows user.
 - Relay has no server, no analytics and no telemetry.
 - Network requests go only to `chatgpt.com` and `auth.openai.com`.
+- Relay writes `~/.codex/config.toml` only when you click **Use in Codex**.
 - Data folder: `%APPDATA%\CodexRelay`
   - `relay.json` — accounts (encrypted tokens), settings, history.
   - `backups/` — a copy of each login before Relay replaces it.
@@ -135,7 +157,7 @@ npm run tauri build
 Outputs:
 
 - `src-tauri/target/release/codex-relay.exe` — portable app.
-- `src-tauri/target/release/bundle/nsis/Codex Relay_0.1.0_x64-setup.exe` —
+- `src-tauri/target/release/bundle/nsis/Codex Relay_0.2.0_x64-setup.exe` —
   installer.
 
 ## Project layout
@@ -167,6 +189,8 @@ release/                Prebuilt installer and portable exe
 - The installer and app are not code signed.
 - A switch restarts Codex.
 - Codex saves only two accounts. Relay keeps its own vault.
+- The model list comes from the ChatGPT backend. It can change between
+  versions of Codex. Relay asks the installed Codex for its version.
 - This project is not affiliated with OpenAI. Codex and ChatGPT are trademarks
   of OpenAI.
 

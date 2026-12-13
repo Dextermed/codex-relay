@@ -18,6 +18,8 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const CODEX_AUMID: &str = "shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App";
 pub const USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 pub const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
+pub const MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
+pub const DEFAULT_CLIENT_VERSION: &str = "0.177.1";
 
 /* --------------------------------- state ---------------------------------- */
 
@@ -39,6 +41,8 @@ pub struct Runtime {
     pub codex_cli: Option<String>,
     pub last_all_blocked_notice: i64,
     pub auto_snooze_until: i64,
+    pub model_cache: HashMap<String, (i64, ModelCatalog)>,
+    pub codex_version: Option<String>,
 }
 
 pub struct Inner {
@@ -544,6 +548,363 @@ pub async fn fetch_usage(
     let v: Value = serde_json::from_str(&text)
         .map_err(|_| UsageError::Message("Usage answer was unreadable.".to_string()))?;
     Ok(parse_usage(&v, now_secs()))
+}
+
+/* --------------------------------- models --------------------------------- */
+
+#[derive(Debug)]
+enum ModelsError {
+    Unauthorized,
+    Message(String),
+}
+
+fn codex_version(state: &AppState) -> Option<String> {
+    if let Ok(inner) = state.inner.try_lock() {
+        if let Some(v) = &inner.runtime.codex_version {
+            return Some(v.clone());
+        }
+    }
+    let cli = cli_path(state)?;
+    let mut cmd = codex_command(&cli);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.arg("--version").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let ver = text
+        .split_whitespace()
+        .find(|t| {
+            t.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+                && t.matches('.').count() >= 2
+        })?
+        .trim()
+        .to_string();
+    if let Ok(mut inner) = state.inner.try_lock() {
+        inner.runtime.codex_version = Some(ver.clone());
+    }
+    Some(ver)
+}
+
+async fn fetch_models_http(
+    client: &reqwest::Client,
+    auth: &AuthFile,
+    version: &str,
+) -> Result<Vec<ModelInfo>, ModelsError> {
+    let token = auth
+        .access_token()
+        .ok_or(ModelsError::Unauthorized)?;
+    let mut req = client
+        .get(MODELS_URL)
+        .query(&[("client_version", version)])
+        .header("authorization", format!("Bearer {token}"))
+        .header("origin", "https://chatgpt.com")
+        .header("accept", "application/json");
+    if let Some(id) = auth.chatgpt_account_id() {
+        req = req.header("chatgpt-account-id", id);
+    }
+    let resp = req.send().await.map_err(|e| {
+        ModelsError::Message(format!("Could not reach the model list: {e}"))
+    })?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Err(ModelsError::Unauthorized);
+    }
+    if !status.is_success() {
+        return Err(ModelsError::Message(format!(
+            "The model list returned HTTP {status}."
+        )));
+    }
+    let v: Value = serde_json::from_str(&text).map_err(|_| {
+        ModelsError::Message("The model list was unreadable.".to_string())
+    })?;
+    let models = parse_models(&v);
+    if models.is_empty() {
+        return Err(ModelsError::Message(
+            "No models are available for this account.".to_string(),
+        ));
+    }
+    Ok(models)
+}
+
+/// Ask the ChatGPT backend which models the account can use. The answer is
+/// cached for ten minutes because the catalog changes slowly.
+pub async fn models_for_account(
+    state: &AppState,
+    account_id: Option<&str>,
+    refresh: bool,
+) -> Result<ModelCatalog, String> {
+    let now = now_secs();
+    let (id, email, plan, stored_account_id, auth_text, active) = {
+        let inner = state.inner.lock().await;
+        let acc = match account_id {
+            Some(want) => inner.vault.accounts.iter().find(|a| a.id == want),
+            None => inner
+                .vault
+                .active_id
+                .as_ref()
+                .and_then(|aid| inner.vault.accounts.iter().find(|a| &a.id == aid))
+                .or_else(|| inner.vault.accounts.first()),
+        }
+        .ok_or_else(|| "Add a ChatGPT account first.".to_string())?;
+        let active = inner.vault.active_id.as_deref() == Some(acc.id.as_str());
+        let auth_text = crypto::decrypt_text(&acc.auth_enc).map_err(|e| e.to_string())?;
+        (
+            acc.id.clone(),
+            acc.display_email(),
+            acc.plan.clone(),
+            acc.chatgpt_account_id.clone(),
+            auth_text,
+            active,
+        )
+    };
+    if !refresh {
+        let inner = state.inner.lock().await;
+        if let Some((at, cat)) = inner.runtime.model_cache.get(&id) {
+            if now - *at < 600 {
+                return Ok(cat.clone());
+            }
+        }
+    }
+    let mut auth = AuthFile::parse(&auth_text)?;
+    if active {
+        if let Ok(live_text) = std::fs::read_to_string(codex_auth_path()) {
+            if let Ok(live) = AuthFile::parse(&live_text) {
+                let same = match (&stored_account_id, live.chatgpt_account_id()) {
+                    (Some(x), Some(y)) => x == &y,
+                    _ => live
+                        .email()
+                        .as_deref()
+                        .map(|e| e.eq_ignore_ascii_case(&email))
+                        .unwrap_or(false),
+                };
+                if same {
+                    auth = live;
+                }
+            }
+        }
+    }
+    let version = codex_version(state).unwrap_or_else(|| DEFAULT_CLIENT_VERSION.to_string());
+    let client = state.http.clone();
+    let mut result = fetch_models_http(&client, &auth, &version).await;
+    if matches!(result, Err(ModelsError::Unauthorized)) {
+        if active && codex_is_running() {
+            return Err("Codex is refreshing this login. Try again in a moment.".to_string());
+        }
+        let refreshed = refresh_auth_token(&client, &auth).await?;
+        {
+            let mut inner = state.inner.lock().await;
+            if let Some(acc) = inner.vault.accounts.iter_mut().find(|a| a.id == id) {
+                if let Ok(text) = refreshed.to_json() {
+                    if let Ok(enc) = crypto::encrypt_text(&text) {
+                        acc.auth_enc = enc;
+                    }
+                }
+            }
+            persist_locked(state, &inner);
+        }
+        auth = refreshed;
+        result = fetch_models_http(&client, &auth, &version).await;
+    }
+    let models = match result {
+        Ok(m) => m,
+        Err(ModelsError::Unauthorized) => {
+            return Err("Sign in again. The saved login is no longer valid.".to_string())
+        }
+        Err(ModelsError::Message(e)) => return Err(e),
+    };
+    let cat = ModelCatalog {
+        account_id: id.clone(),
+        email: Some(email),
+        plan,
+        models,
+        fetched_at: now,
+    };
+    {
+        let mut inner = state.inner.lock().await;
+        inner.runtime.model_cache.insert(id, (now, cat.clone()));
+    }
+    Ok(cat)
+}
+
+#[tauri::command]
+pub async fn list_models(
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    refresh: Option<bool>,
+) -> Result<ModelCatalog, String> {
+    models_for_account(&state, account_id.as_deref(), refresh.unwrap_or(false)).await
+}
+
+fn toml_quote(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn set_config_model(text: &str, key: &str, value: &str) -> String {
+    let mut out = String::new();
+    let mut done = false;
+    let mut in_table = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_table = true;
+        }
+        let at_top = line.len() == line.trim_start().len();
+        let is_key = !in_table
+            && at_top
+            && (trimmed.starts_with(&format!("{key} =")) || trimmed.starts_with(&format!("{key}=")));
+        if is_key {
+            if !done {
+                out.push_str(&format!("{key} = {value}\n"));
+                done = true;
+            }
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if !done {
+        out.insert_str(0, &format!("{key} = {value}\n"));
+    }
+    out
+}
+
+fn write_codex_model(state: &AppState, model: &str, effort: &str) -> Result<(), String> {
+    let path = codex_home().join("config.toml");
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    if path.is_file() {
+        let backups = state.dir.join("backups");
+        let _ = std::fs::create_dir_all(&backups);
+        let dst = backups.join(format!(
+            "config-{}.toml",
+            chrono::Utc::now().format("%Y%m%d-%H%M%S")
+        ));
+        let _ = std::fs::copy(&path, &dst);
+    }
+    let mut text = set_config_model(&old, "model", &toml_quote(model));
+    text = set_config_model(&text, "model_reasoning_effort", &toml_quote(effort));
+    std::fs::write(&path, text)
+        .map_err(|e| format!("Could not update the Codex config: {e}"))
+}
+
+#[tauri::command]
+pub async fn apply_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+    model: String,
+    effort: Option<String>,
+    apply_to_codex: bool,
+) -> Result<Snapshot, String> {
+    let cat = models_for_account(&state, account_id.as_deref(), false).await?;
+    let info = cat
+        .models
+        .iter()
+        .find(|m| m.id == model)
+        .ok_or_else(|| format!("{model} is not available for this account."))?;
+    let effort = effort
+        .filter(|e| info.efforts.iter().any(|x| &x.id == e))
+        .unwrap_or_else(|| info.default_effort.clone());
+    let active = {
+        let inner = state.inner.lock().await;
+        inner.vault.active_id.as_deref() == Some(cat.account_id.as_str())
+    };
+    let wrote = if apply_to_codex && active {
+        write_codex_model(&state, &model, &effort)?;
+        true
+    } else {
+        false
+    };
+    {
+        let mut inner = state.inner.lock().await;
+        inner.vault.settings.model = Some(model.clone());
+        inner.vault.settings.model_effort = Some(effort.clone());
+        add_activity(
+            &mut inner,
+            "info",
+            &format!("Model set to {}", info.name),
+            if wrote {
+                "Codex app config updated."
+            } else {
+                "Saved as the Relay default."
+            },
+        );
+        persist_locked(&state, &inner);
+    }
+    emit(&app).await;
+    Ok(build_snapshot(&app).await)
+}
+
+/// Pick a model for one task attempt. If the account does not offer the
+/// requested model, use the first model that account can use.
+pub async fn resolve_job_model(
+    state: &AppState,
+    account_id: &str,
+    requested: Option<&str>,
+    requested_effort: Option<&str>,
+) -> (String, String, Option<String>) {
+    let (settings_model, settings_effort) = {
+        let inner = state.inner.lock().await;
+        (
+            inner.vault.settings.model.clone(),
+            inner.vault.settings.model_effort.clone(),
+        )
+    };
+    let user = std::fs::read_to_string(codex_home().join("config.toml")).unwrap_or_default();
+    let user: toml::Value = user.parse().unwrap_or(toml::Value::Table(Default::default()));
+    let user_model = user.get("model").and_then(|v| v.as_str()).map(str::to_string);
+    let user_effort = user
+        .get("model_reasoning_effort")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let wanted = requested
+        .map(str::to_string)
+        .or(settings_model)
+        .or(user_model)
+        .unwrap_or_else(|| "gpt-6-luna".to_string());
+    let wanted_effort = requested_effort
+        .map(str::to_string)
+        .or(settings_effort)
+        .or(user_effort)
+        .unwrap_or_else(|| "medium".to_string());
+    match models_for_account(state, Some(account_id), false).await {
+        Ok(cat) => {
+            if let Some(m) = cat.models.iter().find(|m| m.id == wanted) {
+                let effort = if m.efforts.iter().any(|x| x.id == wanted_effort) {
+                    wanted_effort
+                } else {
+                    m.default_effort.clone()
+                };
+                (m.id.clone(), effort, None)
+            } else if let Some(m) = cat.models.first() {
+                (
+                    m.id.clone(),
+                    m.default_effort.clone(),
+                    Some(format!(
+                        "{} is not available on this account. Relay will use {}.",
+                        wanted, m.name
+                    )),
+                )
+            } else {
+                (
+                    wanted,
+                    wanted_effort,
+                    Some("This account lists no models. Relay will try your saved model.".to_string()),
+                )
+            }
+        }
+        Err(e) => (
+            wanted,
+            wanted_effort,
+            Some(format!(
+                "Could not check the model list: {e}. Relay will try your saved model."
+            )),
+        ),
+    }
 }
 
 fn auth_json(auth: &AuthFile) -> Result<String, String> {
@@ -2155,5 +2516,35 @@ pub fn save_job(state: &AppState, inner: &mut Inner, job: Job) {
 
 pub fn get_job_snapshot(inner: &Inner, id: &str) -> Option<Job> {
     inner.vault.jobs.iter().find(|j| j.id == id).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::set_config_model;
+
+    #[test]
+    fn replaces_top_level_model_keys_and_keeps_tables() {
+        let src = "model = \"old\"\nmodel_reasoning_effort = \"low\"\n\n[projects.'C:\\x']\nmodel = \"nested\"\ntrust_level = \"trusted\"\n";
+        let out = set_config_model(src, "model", "\"new\"");
+        assert!(out.starts_with("model = \"new\"\n"));
+        assert_eq!(out.matches("model = \"new\"").count(), 1);
+        assert!(!out.contains("\"old\""));
+        assert!(out.contains("model = \"nested\""));
+        let out = set_config_model(&out, "model_reasoning_effort", "\"high\"");
+        assert!(out.contains("model_reasoning_effort = \"high\""));
+        assert!(!out.contains("\"low\""));
+    }
+
+    #[test]
+    fn adds_missing_model_keys_at_the_top() {
+        let out = set_config_model(
+            "approval_policy = \"on-request\"\n",
+            "model",
+            "\"gpt-6-luna\"",
+        );
+        assert!(out.starts_with("model = \"gpt-6-luna\"\n"));
+        assert!(out.contains("approval_policy"));
+        assert!(out.ends_with('\n'));
+    }
 }
 

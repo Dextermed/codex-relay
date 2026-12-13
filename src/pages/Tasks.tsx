@@ -23,7 +23,7 @@ import { api } from "../api";
 import { useRelay, useNow } from "../lib/store";
 import { Avatar, Chip, Empty, Spinner } from "../components/ui";
 import { relative, shortPath } from "../lib/format";
-import type { Job, JobEvent, JobStatus, JobSummary, TaskInput } from "../types";
+import type { Job, JobEvent, JobStatus, JobSummary, ModelInfo, TaskInput } from "../types";
 
 const statusMeta: Record<
   JobStatus,
@@ -203,8 +203,24 @@ function Composer({
   const [folder, setFolder] = useState("");
   const [prompt, setPrompt] = useState("");
   const [sandbox, setSandbox] = useState<TaskInput["sandbox"]>("workspace_write");
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    void api
+      .listModels(null, false)
+      .then((cat) => {
+        if (alive) setModels(cat.models);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const pick = async () => {
     try {
@@ -231,7 +247,13 @@ function Composer({
     }
     setBusy(true);
     try {
-      await startTask({ folder: folder.trim(), prompt: prompt.trim(), sandbox });
+      await startTask({
+        folder: folder.trim(),
+        prompt: prompt.trim(),
+        sandbox,
+        model: model || null,
+        effort: effort || null,
+      });
       setPrompt("");
       onStarted();
     } catch (e) {
@@ -257,6 +279,16 @@ function Composer({
       </div>
     );
   }
+
+  const shownModel =
+    models.find((m) => m.id === model) ??
+    models.find((m) => m.id === snap.settings.model) ??
+    null;
+  const effortChoices = shownModel?.efforts ?? [];
+  const autoModel =
+    models.find((m) => m.id === snap.settings.model)?.name ??
+    snap.settings.model ??
+    "account default";
 
   return (
     <div className="card h-full flex flex-col overflow-hidden">
@@ -298,6 +330,49 @@ function Composer({
           }}
         />
 
+        <div className="grid grid-cols-2 gap-2 mt-4">
+          <div>
+            <label className="field-label">Model</label>
+            <select
+              className="input"
+              value={model}
+              onChange={(e) => {
+                const id = e.target.value;
+                setModel(id);
+                const pick = models.find((m) => m.id === id);
+                setEffort(pick?.defaultEffort ?? "");
+              }}
+            >
+              <option value="">Auto — {autoModel}</option>
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="field-label">Reasoning effort</label>
+            <select
+              className="input"
+              value={effort}
+              onChange={(e) => setEffort(e.target.value)}
+              disabled={effortChoices.length === 0}
+            >
+              <option value="">Auto</option>
+              {effortChoices.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.id}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="mt-1.5 text-[10.4px] text-[var(--color-faint)] leading-relaxed">
+          Models come from the active account. Relay checks the account that runs
+          the task and uses that account's default if the model is not available.
+        </div>
+
         <label className="field-label mt-4">Access</label>
         <div className="grid grid-cols-3 gap-2">
           {[
@@ -335,7 +410,7 @@ function Composer({
         </div>
 
         <div className="mt-3 text-[10.8px] text-[var(--color-faint)] leading-relaxed">
-          Relay uses a clean Codex home with your model settings and picks an
+          Relay uses a clean Codex home with the model you choose and picks an
           account that is not in use by the Codex app when possible. The task
           keeps its thread across switches.
         </div>
@@ -413,6 +488,12 @@ function JobDetail({
                 <Avatar label={job.accountEmail} index={1} size={14} />
                 {job.accountEmail ?? "No account"}
               </span>
+              {job.model && (
+                <>
+                  <span className="text-[var(--color-line-2)]">·</span>
+                  <span className="font-mono">{job.model}</span>
+                </>
+              )}
               {job.switches > 0 && (
                 <>
                   <span className="text-[var(--color-line-2)]">·</span>

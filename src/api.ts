@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Snapshot, Settings, TaskInput, Job } from "./types";
+import type { Snapshot, Settings, TaskInput, Job, ModelCatalog } from "./types";
 
 export const api = {
   snapshot: () => invoke<Snapshot>("get_snapshot"),
@@ -12,6 +12,10 @@ export const api = {
   renameAccount: (id: string, label: string) => invoke<Snapshot>("rename_account", { id, label }),
   reorder: (ids: string[]) => invoke<Snapshot>("reorder_accounts", { ids }),
   saveSettings: (settings: Settings) => invoke<Snapshot>("save_settings", { settings }),
+  listModels: (accountId: string | null, refresh = false) =>
+    invoke<ModelCatalog>("list_models", { accountId, refresh }),
+  applyModel: (accountId: string | null, model: string, effort: string, applyToCodex: boolean) =>
+    invoke<Snapshot>("apply_model", { accountId, model, effort, applyToCodex }),
   setPaused: (paused: boolean) => invoke<Snapshot>("set_paused", { paused }),
   switchPreferred: () => invoke<Snapshot>("switch_to_preferred"),
   dismissPending: () => invoke<Snapshot>("dismiss_pending"),

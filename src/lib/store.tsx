@@ -41,6 +41,12 @@ type RelayContextValue = {
   renameAccount: (id: string, label: string) => Promise<void>;
   reorder: (ids: string[]) => Promise<void>;
   saveSettings: (s: Settings) => Promise<void>;
+  applyModel: (
+    accountId: string | null,
+    model: string,
+    effort: string,
+    applyToCodex: boolean,
+  ) => Promise<void>;
   setPaused: (p: boolean) => Promise<void>;
   switchPreferred: () => Promise<void>;
   dismissPending: () => Promise<void>;
@@ -246,6 +252,22 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     [run],
   );
 
+  const applyModel = useCallback(
+    async (
+      accountId: string | null,
+      model: string,
+      effort: string,
+      applyToCodex: boolean,
+    ) => {
+      await run(
+        () => api.applyModel(accountId, model, effort, applyToCodex),
+        "Model saved.",
+        (s: Snapshot) => setSnap(s),
+      );
+    },
+    [run],
+  );
+
   const setPaused = useCallback(
     async (p: boolean) => {
       await run(() => api.setPaused(p), undefined, (s: Snapshot) => setSnap(s));
@@ -329,6 +351,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       renameAccount,
       reorder,
       saveSettings,
+      applyModel,
       setPaused,
       switchPreferred,
       dismissPending,
@@ -361,6 +384,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       renameAccount,
       reorder,
       saveSettings,
+      applyModel,
       setPaused,
       switchPreferred,
       dismissPending,

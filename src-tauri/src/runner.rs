@@ -20,6 +20,10 @@ pub struct TaskInput {
     pub folder: String,
     pub prompt: String,
     pub sandbox: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 fn codex_tokio_command(cli: &Path) -> tokio::process::Command {
@@ -40,19 +44,26 @@ fn toml_string(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-fn write_job_config(home: &Path, sandbox: &str) -> Result<(), String> {
+fn write_job_config(
+    home: &Path,
+    sandbox: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<(), String> {
     let user = std::fs::read_to_string(crate::relay::codex_home().join("config.toml"))
         .unwrap_or_default();
     let parsed: toml::Value = user
         .parse()
         .unwrap_or(toml::Value::Table(Default::default()));
-    let model = parsed
-        .get("model")
-        .and_then(|v| v.as_str())
+    let model = model
+        .or_else(|| parsed.get("model").and_then(|v| v.as_str()))
         .unwrap_or("gpt-6-luna");
-    let effort = parsed
-        .get("model_reasoning_effort")
-        .and_then(|v| v.as_str())
+    let effort = effort
+        .or_else(|| {
+            parsed
+                .get("model_reasoning_effort")
+                .and_then(|v| v.as_str())
+        })
         .unwrap_or("medium");
     let mut text = String::new();
     text.push_str(&format!("model = {}\n", toml_string(model)));
@@ -404,11 +415,17 @@ async fn stream_child(
     out
 }
 
-async fn prepare_home(state: &AppState, job: &Job, account_id: &str) -> Result<(PathBuf, String), String> {
+async fn prepare_home(
+    state: &AppState,
+    job: &Job,
+    account_id: &str,
+    model: &str,
+    effort: &str,
+) -> Result<(PathBuf, String), String> {
     let home = job_home(state, &job.id);
     std::fs::create_dir_all(&home)
         .map_err(|e| format!("Could not make the task folder: {e}"))?;
-    write_job_config(&home, &job.sandbox)?;
+    write_job_config(&home, &job.sandbox, Some(model), Some(effort))?;
     let (auth, email) = {
         let inner = state.inner.lock().await;
         decrypt_account(&inner, account_id)?
@@ -510,7 +527,17 @@ async fn run_job(app: AppHandle, job_id: String) {
             .await;
             break;
         };
-        let (home, email) = match prepare_home(&state, &job, &account_id).await {
+        let (model, effort, note) = crate::relay::resolve_job_model(
+            &state,
+            &account_id,
+            job.model.as_deref(),
+            job.effort.as_deref(),
+        )
+        .await;
+        if let Some(note) = note {
+            push_event(&app, &job_id, "info", "Model".into(), note).await;
+        }
+        let (home, email) = match prepare_home(&state, &job, &account_id, &model, &effort).await {
             Ok(v) => v,
             Err(e) => {
                 set_status(&app, &job_id, "failed", Some(e.clone())).await;
@@ -530,7 +557,7 @@ async fn run_job(app: AppHandle, job_id: String) {
                 &app,
                 &job_id,
                 "info",
-                format!("Running on {email}"),
+                format!("Running on {email} · {model}"),
                 job.folder.clone(),
             )
             .await;
@@ -849,6 +876,8 @@ pub async fn start_task(
             prompt,
             folder: folder.to_string_lossy().to_string(),
             sandbox,
+            model: input.model.clone(),
+            effort: input.effort.clone(),
             status: "queued".to_string(),
             account_id: Some(account_id),
             account_email: Some(email),

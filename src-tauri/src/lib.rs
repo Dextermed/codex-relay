@@ -32,6 +32,8 @@ pub fn run() {
             relay::rename_account,
             relay::reorder_accounts,
             relay::save_settings,
+            relay::list_models,
+            relay::apply_model,
             relay::set_paused,
             relay::dismiss_pending,
             relay::open_codex,

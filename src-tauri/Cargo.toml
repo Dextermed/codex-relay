@@ -1,6 +1,6 @@
 [package]
 name = "codex-relay"
-version = "0.1.0"
+version = "0.2.0"
 description = "Multi-account manager for Codex"
 authors = ["Codex Relay"]
 edition = "2021"

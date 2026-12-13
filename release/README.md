@@ -1,11 +1,11 @@
 # Prebuilt Windows files
 
-These files are the v0.1.0 preview build for Windows 10/11 (x64).
+These files are the v0.2.0 preview build for Windows 10/11 (x64).
 
 | File | Use |
 | --- | --- |
-| `Codex-Relay_0.1.0_x64-setup.exe` | Installer. Installs for the current Windows user. No admin rights. |
-| `Codex-Relay_0.1.0_x64-portable.exe` | Portable app. Run it from any folder. |
+| `Codex-Relay_0.2.0_x64-setup.exe` | Installer. Installs for the current Windows user. No admin rights. |
+| `Codex-Relay_0.2.0_x64-portable.exe` | Portable app. Run it from any folder. |
 
 The installer adds a Start menu shortcut and an uninstall entry. It does not
 remove your data when you uninstall.
@@ -28,10 +28,10 @@ not start, install WebView2 or use the installer.
 Compare the SHA-256 hash with the value in `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\Codex-Relay_0.1.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Codex-Relay_0.2.0_x64-setup.exe -Algorithm SHA256
 ```
 
-These binaries match the `v0.1.0` source in this repository. Build from source
+These binaries match the `v0.2.0` source in this repository. Build from source
 with `npm run tauri build` if you want to verify the code yourself.
 
 ## Data

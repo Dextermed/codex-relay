@@ -1,7 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   Bell,
+  Check,
   Code2,
+  Cpu,
   ExternalLink,
   FolderOpen,
   HardDrive,
@@ -13,8 +15,10 @@ import {
   Zap,
 } from "lucide-react";
 import { useRelay } from "../lib/store";
-import { Toggle } from "../components/ui";
+import { api } from "../api";
+import { Chip, Spinner, Toggle } from "../components/ui";
 import { shortPath } from "../lib/format";
+import type { ModelCatalog } from "../types";
 
 function Row({
   icon,
@@ -70,6 +74,200 @@ function Card({
   );
 }
 
+function ModelCard() {
+  const { snap, applyModel } = useRelay();
+  const accounts = snap?.accounts ?? [];
+  const activeId = accounts.find((a) => a.isActive)?.id ?? null;
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<ModelCatalog | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState("");
+  const [effort, setEffort] = useState("");
+  const [saving, setSaving] = useState(false);
+  const chosenId = accountId ?? activeId;
+  const active = chosenId != null && chosenId === activeId;
+
+  const load = useCallback(
+    async (refresh: boolean) => {
+      if (!chosenId) return;
+      setLoading(true);
+      setError("");
+      try {
+        const cat = await api.listModels(chosenId, refresh);
+        setCatalog(cat);
+        const pick =
+          cat.models.find((m) => m.id === snap?.settings.model) ?? cat.models[0];
+        setSelected(pick?.id ?? "");
+        const savedEffort = snap?.settings.modelEffort ?? "";
+        setEffort(
+          pick?.efforts.some((e) => e.id === savedEffort)
+            ? savedEffort
+            : pick?.defaultEffort ?? "",
+        );
+      } catch (e) {
+        setError(String(e));
+        setCatalog(null);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [chosenId, snap?.settings.model, snap?.settings.modelEffort],
+  );
+
+  useEffect(() => {
+    void load(false);
+  }, [chosenId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const model = catalog?.models.find((m) => m.id === selected) ?? null;
+  const plan = catalog?.plan ?? accounts.find((a) => a.id === chosenId)?.plan;
+
+  const save = async () => {
+    if (!chosenId || !selected) return;
+    setSaving(true);
+    try {
+      await applyModel(chosenId, selected, effort, active);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (accounts.length === 0) {
+    return (
+      <Card
+        title="Model"
+        hint="Choose the model for the Codex app and for tasks."
+        icon={<Cpu size={14} />}
+      >
+        <div className="text-[11.5px] text-[var(--color-muted)]">
+          Add a ChatGPT account first. Relay reads the model list from the
+          account.
+        </div>
+      </Card>
+    );
+  }
+
+  return (
+    <Card
+      title="Model"
+      hint="Each account has its own list. Relay shows only the models that account can use."
+      icon={<Cpu size={14} />}
+    >
+      <div className="flex items-center gap-2 mb-3">
+        <select
+          className="input"
+          value={chosenId ?? ""}
+          onChange={(e) => setAccountId(e.target.value)}
+        >
+          {accounts.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.email ?? a.label}
+              {a.isActive ? " (active in Codex)" : ""}
+            </option>
+          ))}
+        </select>
+        <button
+          className="btn btn-ghost btn-icon"
+          title="Refresh the model list"
+          onClick={() => void load(true)}
+          disabled={loading}
+        >
+          <RefreshCcw size={13} />
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center gap-2 text-[11.2px] text-[var(--color-muted)] py-3">
+          <Spinner size={14} /> Reading models for this account…
+        </div>
+      ) : error ? (
+        <div className="rounded-lg border border-[rgba(255,107,107,0.25)] bg-[rgba(255,107,107,0.06)] p-3">
+          <div className="text-[11.2px] text-[#ffb4b4] whitespace-pre-wrap">{error}</div>
+          <button className="btn btn-sm mt-2" onClick={() => void load(true)}>
+            Try again
+          </button>
+        </div>
+      ) : catalog && catalog.models.length > 0 ? (
+        <>
+          <div className="flex items-center gap-2 mb-2 text-[10.5px] text-[var(--color-faint)]">
+            <span>
+              {catalog.models.length} model{catalog.models.length === 1 ? "" : "s"} available
+              {plan ? ` on ${plan}` : ""}
+            </span>
+            {active && <Chip tone="mint">active account</Chip>}
+          </div>
+          <div className="grid gap-2">
+            {catalog.models.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setSelected(m.id);
+                  setEffort(m.defaultEffort);
+                }}
+                className={`text-left rounded-lg border p-2.5 transition-colors ${
+                  selected === m.id
+                    ? "border-[rgba(91,231,169,0.4)] bg-[rgba(91,231,169,0.06)]"
+                    : "border-[var(--color-line)] bg-[#0a0c10] hover:border-[var(--color-line-2)]"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span className="text-[11.8px] font-medium">{m.name}</span>
+                  {snap?.settings.model === m.id && <Chip tone="mint">saved</Chip>}
+                  {selected === m.id && (
+                    <Check size={13} className="ml-auto text-[var(--color-mint)]" />
+                  )}
+                </div>
+                <div className="text-[10.6px] text-[var(--color-muted)] mt-0.5">
+                  {m.description}
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {model && model.efforts.length > 0 && (
+            <div className="mt-3">
+              <label className="field-label">Reasoning effort</label>
+              <select
+                className="input"
+                value={effort}
+                onChange={(e) => setEffort(e.target.value)}
+              >
+                {model.efforts.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.id}
+                    {e.description ? ` — ${e.description}` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="flex items-start justify-between gap-3 mt-3">
+            <div className="text-[10.5px] text-[var(--color-faint)] leading-relaxed max-w-[430px]">
+              {active
+                ? "Codex reads this when a new thread starts. Restart Codex to be sure."
+                : "This is not the active account. Relay saves the model for tasks and for when you switch."}
+            </div>
+            <button
+              className="btn btn-primary btn-sm shrink-0"
+              onClick={() => void save()}
+              disabled={saving || !selected}
+            >
+              {saving ? <Spinner size={12} /> : <Check size={12} />}
+              {active ? "Use in Codex" : "Save model"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="text-[11.2px] text-[var(--color-muted)]">
+          This account lists no models right now. Try again after a moment.
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export function Settings() {
   const { snap, saveSettings, setPaused, openCodex, openDataDir, quit } =
     useRelay();
@@ -85,11 +283,13 @@ export function Settings() {
       <div className="page-head">
         <div>
           <h1 className="page-title">Settings</h1>
-          <p className="page-sub">How Relay watches, switches and stores logins.</p>
+          <p className="page-sub">Models, automatic switching, Codex and local data.</p>
         </div>
       </div>
 
       <div className="space-y-3.5">
+        <ModelCard />
+
         <Card
           title="Automatic switching"
           hint="Relay checks the usage of every account on a timer."

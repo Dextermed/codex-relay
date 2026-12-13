@@ -26,6 +26,107 @@ impl UsageWindow {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelEffort {
+    pub id: String,
+    pub description: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub default_effort: String,
+    pub efforts: Vec<ModelEffort>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCatalog {
+    pub account_id: String,
+    pub email: Option<String>,
+    pub plan: Option<String>,
+    pub models: Vec<ModelInfo>,
+    pub fetched_at: i64,
+}
+
+/// Read the visible models from the Codex catalog and order them the way
+/// Codex orders its own picker (lowest priority number first).
+pub fn parse_models(v: &Value) -> Vec<ModelInfo> {
+    let mut list: Vec<(i64, ModelInfo)> = Vec::new();
+    let arr = v
+        .get("models")
+        .and_then(|m| m.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for m in arr {
+        if m.get("visibility").and_then(|x| x.as_str()) != Some("list") {
+            continue;
+        }
+        let Some(id) = m
+            .get("slug")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if list.iter().any(|(_, x)| x.id == id) {
+            continue;
+        }
+        let name = m
+            .get("display_name")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id)
+            .to_string();
+        let description = m
+            .get("description")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let default_effort = m
+            .get("default_reasoning_level")
+            .and_then(|x| x.as_str())
+            .unwrap_or("medium")
+            .to_string();
+        let efforts = m
+            .get("supported_reasoning_levels")
+            .and_then(|x| x.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|e| {
+                        let id = e.get("effort").and_then(|x| x.as_str())?;
+                        Some(ModelEffort {
+                            id: id.to_string(),
+                            description: e
+                                .get("description")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let priority = m.get("priority").and_then(|x| x.as_i64()).unwrap_or(999);
+        list.push((
+            priority,
+            ModelInfo {
+                id: id.to_string(),
+                name,
+                description,
+                default_effort,
+                efforts,
+            },
+        ));
+    }
+    list.sort_by_key(|(p, _)| *p);
+    list.into_iter().map(|(_, m)| m).collect()
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
@@ -473,6 +574,8 @@ pub struct Settings {
     pub notifications: bool,
     pub codex_path: Option<String>,
     pub paused: bool,
+    pub model: Option<String>,
+    pub model_effort: Option<String>,
 }
 
 impl Default for Settings {
@@ -485,6 +588,8 @@ impl Default for Settings {
             notifications: true,
             codex_path: None,
             paused: false,
+            model: None,
+            model_effort: None,
         }
     }
 }
@@ -520,6 +625,10 @@ pub struct Job {
     pub prompt: String,
     pub folder: String,
     pub sandbox: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
     pub status: String,
     pub account_id: Option<String>,
     pub account_email: Option<String>,
@@ -538,6 +647,7 @@ pub struct JobSummary {
     pub id: String,
     pub title: String,
     pub folder: String,
+    pub model: Option<String>,
     pub status: String,
     pub account_id: Option<String>,
     pub account_email: Option<String>,
@@ -554,6 +664,7 @@ impl JobSummary {
             id: j.id.clone(),
             title: j.title.clone(),
             folder: j.folder.clone(),
+            model: j.model.clone(),
             status: j.status.clone(),
             account_id: j.account_id.clone(),
             account_email: j.account_email.clone(),
@@ -805,5 +916,22 @@ mod tests {
         let out = a.to_json().unwrap();
         assert!(out.contains("other_sessions"));
         assert!(out.contains("custom"));
+    }
+
+    #[test]
+    fn parses_only_listed_models_in_priority_order() {
+        let v = serde_json::json!({"models": [
+            {"slug":"b","display_name":"B","description":"second","visibility":"list","priority":5,"default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"low","description":"Fast"},{"effort":"high","description":"Deep"}]},
+            {"slug":"hidden","display_name":"Hidden","visibility":"hide","priority":1},
+            {"slug":"a","display_name":"A","visibility":"list","priority":2},
+            {"slug":"a","display_name":"A duplicate","visibility":"list","priority":3}
+        ]});
+        let models = parse_models(&v);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "a");
+        assert_eq!(models[0].default_effort, "medium");
+        assert_eq!(models[1].id, "b");
+        assert_eq!(models[1].efforts.len(), 2);
+        assert_eq!(models[1].efforts[1].id, "high");
     }
 }

@@ -55,7 +55,7 @@ npm run tauri build
 Outputs:
 
 - `src-tauri/target/release/codex-relay.exe` — portable app.
-- `src-tauri/target/release/bundle/nsis/Codex Relay_0.1.0_x64-setup.exe` —
+- `src-tauri/target/release/bundle/nsis/Codex Relay_0.2.0_x64-setup.exe` —
   installer for the current Windows user.
 
 The build runs `npm run build` first. It does not need admin rights.
@@ -63,7 +63,7 @@ The build runs `npm run build` first. It does not need admin rights.
 ## Silent install (for testing)
 
 ```powershell
-"src-tauri\target\release\bundle\nsis\Codex Relay_0.1.0_x64-setup.exe" /S
+"src-tauri\target\release\bundle\nsis\Codex Relay_0.2.0_x64-setup.exe" /S
 ```
 
 The current-user install goes to `%LOCALAPPDATA%`. The uninstaller is in the
@@ -120,5 +120,5 @@ Do not commit a certificate or its password.
 ## Releases
 
 The GitHub workflow `.github/workflows/release.yml` builds the installer when
-you push a tag such as `v0.1.0`. It creates a draft GitHub Release with the
+you push a tag such as `v0.2.0`. It creates a draft GitHub Release with the
 installer attached.

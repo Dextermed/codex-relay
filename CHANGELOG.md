@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 — 2026-12-13
+
+### Added
+
+- Model picker in Settings. Relay reads the model list for each ChatGPT
+  account and shows only the models that account can use.
+- Reasoning effort choice for each model.
+- **Use in Codex** writes the model and effort to `~/.codex/config.toml` after
+  a backup of the file.
+- New tasks can pick a model and effort. Relay checks the account that runs the
+  task and falls back to that account's default if the model is missing.
+- The task header shows the model that runs the task.
+- A test for the model catalog parser.
+
 ## 0.1.0 — 2026-12-13
 
 First public preview for Windows.

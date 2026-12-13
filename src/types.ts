@@ -39,6 +39,29 @@ export type Settings = {
   autoRestartCodex: boolean;
   notifications: boolean;
   codexPath: string | null;
+  model: string | null;
+  modelEffort: string | null;
+};
+
+export type ModelEffort = {
+  id: string;
+  description: string;
+};
+
+export type ModelInfo = {
+  id: string;
+  name: string;
+  description: string;
+  defaultEffort: string;
+  efforts: ModelEffort[];
+};
+
+export type ModelCatalog = {
+  accountId: string;
+  email: string | null;
+  plan: string | null;
+  models: ModelInfo[];
+  fetchedAt: number;
 };
 
 export type Activity = {
@@ -62,6 +85,7 @@ export type JobSummary = {
   id: string;
   title: string;
   folder: string;
+  model: string | null;
   status: JobStatus;
   accountId: string | null;
   accountEmail: string | null;
@@ -75,6 +99,7 @@ export type JobSummary = {
 export type Job = JobSummary & {
   prompt: string;
   sandbox: "read_only" | "workspace_write" | "full";
+  effort: string | null;
   threadId: string | null;
   events: JobEvent[];
 };
@@ -119,4 +144,6 @@ export type TaskInput = {
   folder: string;
   prompt: string;
   sandbox: "read_only" | "workspace_write" | "full";
+  model?: string | null;
+  effort?: string | null;
 };
