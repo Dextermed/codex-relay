@@ -1,0 +1,2 @@
+d42bee51de7ed6d5bc2f7fe299d3fa51456083efb78a2d9f4b2c657d6463cd91 *Codex-Relay_0.1.0_x64-setup.exe
+e4aea2774b1795f91fda0c61bc690d3bc5f513b7a6c7676f9104f96a4cdc53eb *Codex-Relay_0.1.0_x64-portable.exe

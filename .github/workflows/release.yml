@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build installer and draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Codex Relay ${{ github.ref_name }}"
+          releaseBody: |
+            Windows installer for Codex Relay.
+
+            - Current-user install, no admin rights.
+            - Unsigned build. Windows may show a SmartScreen warning.
+            - See CHANGELOG.md for the changes.
+          releaseDraft: true
+          prerelease: false
+          args: ""
+
+      - name: Attach portable exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Copy-Item "src-tauri/target/release/codex-relay.exe" "release/Codex-Relay_${{ github.ref_name }}_x64-portable.exe" -Force
+
+      - name: Upload portable exe to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: release/Codex-Relay_*_x64-portable.exe
+          draft: true
